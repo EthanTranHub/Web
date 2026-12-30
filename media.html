@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ETHub - Photos &amp; Videos</title><link rel="stylesheet" href="style.css"></head><body>
+<div id="nav"></div>
+<div class="wrap">
+  <div class="card">
+    <h2>🖼️ Share a photo or video</h2>
+    <form id="form">
+      <input type="file" id="file" accept="image/*,video/*" required>
+      <input id="cap" placeholder="Caption (optional)" maxlength="120">
+      <button type="submit" id="go">Upload</button>
+      <div class="bar hidden" id="bar"><div></div></div>
+    </form>
+    <div class="msg-note" id="note"></div>
+    <div class="muted" style="font-size:.8rem">Photos up to 10 MB, videos up to 100 MB.</div>
+  </div>
+  <div class="tabs" style="max-width:360px"><button class="on" data-f="all">All</button><button data-f="image">Photos</button><button data-f="video">Videos</button></div>
+  <div class="grid" id="grid"></div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script><script src="app.js"></script>
+<script>
+requireAccess({ page: "media" }).then(({ user, profile }) => {
+  let docs = [], filter = "all";
+  const note = (t, c) => { $("note").textContent = t; $("note").className = "msg-note " + (c || ""); };
+  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("on")); b.classList.add("on"); filter = b.dataset.f; draw();
+  });
+  function draw() {
+    const g = $("grid"); g.innerHTML = "";
+    const list = docs.filter(d => filter === "all" || d.data().type === filter);
+    if (!list.length) g.innerHTML = '<div class="muted">Nothing here yet.</div>';
+    list.forEach(d => {
+      const m = d.data({ serverTimestamps: "estimate" });
+      const it = document.createElement("div"); it.className = "item";
+      let media;
+      if (m.type === "video") { media = document.createElement("video"); media.controls = true; media.preload = "metadata"; media.src = m.url; }
+      else { media = document.createElement("img"); media.loading = "lazy"; media.src = m.url; media.alt = m.caption || "photo"; media.style.cursor = "zoom-in"; media.onclick = () => window.open(m.url, "_blank"); }
+      const info = document.createElement("div"); info.className = "info";
+      const who = document.createElement("div"); who.innerHTML = "<b></b> <span class='muted'></span>";
+      who.querySelector("b").textContent = m.name; who.querySelector("span").textContent = "· " + fmtTime(m.createdAt);
+      info.append(who);
+      if (m.caption) { const c = document.createElement("div"); c.textContent = m.caption; info.append(c); }
+      const row = document.createElement("div"); row.className = "row";
+      const dl = document.createElement("a"); dl.className = "btn sm"; dl.style.cssText = "padding:5px 11px;font-size:.82rem;border-radius:8px";
+      dl.textContent = "Download"; dl.href = m.url.replace("/upload/", "/upload/fl_attachment/"); row.append(dl);
+      if (profile.role === "admin" || m.uid === user.uid) {
+        const x = document.createElement("button"); x.className = "bad sm"; x.textContent = "Delete";
+        x.onclick = () => confirm("Remove this from the gallery?") && d.ref.delete(); row.append(x);
+      }
+      info.append(row); it.append(media, info); g.append(it);
+    });
+  }
+  db.collection("media").orderBy("createdAt", "desc").limit(200).onSnapshot(s => { docs = s.docs; draw(); }, e => note("Cannot load gallery: " + e.message, "err"));
+
+  $("form").onsubmit = e => {
+    e.preventDefault();
+    const f = $("file").files[0]; if (!f) return;
+    const type = f.type.startsWith("video") ? "video" : f.type.startsWith("image") ? "image" : null;
+    if (!type) return note("Please choose a photo or video.", "err");
+    if (f.size > (type === "video" ? 100 : 10) * 1048576) return note(`File too large (max ${type === "video" ? "100" : "10"} MB).`, "err");
+    const c = CONFIG.cloudinary; if (!c.cloudName) return note("Uploads are not configured yet.", "err");
+    const fd = new FormData(); fd.append("file", f); fd.append("upload_preset", c.uploadPreset);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `https://api.cloudinary.com/v1_1/${c.cloudName}/${type}/upload`);
+    $("go").disabled = true; $("bar").classList.remove("hidden"); note("Uploading…");
+    xhr.upload.onprogress = ev => { if (ev.lengthComputable) $("bar").firstElementChild.style.width = (ev.loaded / ev.total * 100) + "%"; };
+    xhr.onload = async () => {
+      try {
+        const r = JSON.parse(xhr.responseText);
+        if (xhr.status !== 200) throw new Error(r.error ? r.error.message : "upload failed");
+        await db.collection("media").add({ uid: user.uid, name: profile.name, type, url: r.secure_url, caption: $("cap").value.trim(),
+          size: f.size, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        note("Uploaded!", "good"); $("form").reset();
+      } catch (err) { note("Upload failed: " + err.message, "err"); }
+      $("go").disabled = false; $("bar").classList.add("hidden"); $("bar").firstElementChild.style.width = "0";
+    };
+    xhr.onerror = () => { note("Network error during upload.", "err"); $("go").disabled = false; };
+    xhr.send(fd);
+  };
+});
+</script></body></html>

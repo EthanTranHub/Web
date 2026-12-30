@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ETHub - Admin</title><link rel="stylesheet" href="style.css"></head><body>
+<div id="nav"></div>
+<div class="wrap">
+  <div class="stats" id="stats"></div>
+  <div class="card">
+    <h2>Users</h2>
+    <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Registered</th><th>Last seen</th><th>Msgs</th><th>Uploads</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
+    <div class="msg-note" id="note"></div>
+  </div>
+  <div class="card"><h2>Recent activity</h2><div class="feed" id="feed"></div></div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script><script src="app.js"></script>
+<script>
+requireAccess({ page: "admin", admin: true }).then(({ user }) => {
+  let users = [], msgs = [], media = [];
+  const note = (t, c) => { $("note").textContent = t; $("note").className = "msg-note " + (c || ""); };
+  const ts = d => (d && d.toDate ? d.toDate() : new Date(0));
+
+  async function load() {
+    const [u, m, p] = await Promise.all([
+      db.collection("users").get(),
+      db.collection("messages").orderBy("createdAt", "desc").limit(3000).get(),
+      db.collection("media").orderBy("createdAt", "desc").limit(3000).get()]);
+    users = u.docs; msgs = m.docs; media = p.docs; draw();
+  }
+  function td(tr, text) { const c = document.createElement("td"); c.textContent = text; tr.append(c); return c; }
+  function btn(label, cls, fn) { const b = document.createElement("button"); b.textContent = label; b.className = cls + " sm"; b.onclick = fn; b.style.marginRight = "4px"; return b; }
+
+  function draw() {
+    const mc = {}, uc = {}; msgs.forEach(d => { const k = d.data().uid; mc[k] = (mc[k] || 0) + 1; }); media.forEach(d => { const k = d.data().uid; uc[k] = (uc[k] || 0) + 1; });
+    const st = s => users.filter(d => d.data().status === s).length;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const active = users.filter(d => ts(d.data().lastSeen) > new Date(Date.now() - 864e5)).length;
+    const tiles = [["Approved", st("approved")], ["Pending", st("pending")], ["Removed", st("removed")], ["Active (24h)", active],
+      ["Messages", msgs.length], ["Msgs today", msgs.filter(d => ts(d.data().createdAt) >= today).length], ["Photos/videos", media.length]];
+    $("stats").innerHTML = tiles.map(t => `<div class="stat"><b>${t[1]}</b><span>${t[0]}</span></div>`).join("");
+
+    const order = { pending: 0, approved: 1, removed: 2 };
+    const body = $("users"); body.innerHTML = "";
+    users.slice().sort((a, b) => order[a.data().status] - order[b.data().status] || ts(b.data().createdAt) - ts(a.data().createdAt)).forEach(d => {
+      const p = d.data(), tr = document.createElement("tr");
+      td(tr, p.name); td(tr, p.email);
+      const s = td(tr, ""); s.innerHTML = `<span class="pill ${p.status}">${p.status}${p.role === "admin" ? " · admin" : ""}</span>`;
+      td(tr, fmtTime(p.createdAt)); td(tr, fmtTime(p.lastSeen) || "never"); td(tr, mc[d.id] || 0); td(tr, uc[d.id] || 0);
+      const a = td(tr, "");
+      if (p.role !== "admin") {
+        if (p.status !== "approved") a.append(btn(p.status === "removed" ? "Restore" : "Approve", "ok", () => setStatus(d, "approved")));
+        if (p.status !== "removed") a.append(btn(p.status === "pending" ? "Reject" : "Remove", "bad", () => confirm(`Remove ${p.name}? They will lose access.`) && setStatus(d, "removed")));
+        if (mc[d.id] || uc[d.id]) a.append(btn("Delete content", "warn", () => confirm(`Delete all of ${p.name}'s messages and uploads?`) && wipe(d.id)));
+      }
+      body.append(tr);
+    });
+
+    const feed = [...msgs.slice(0, 15).map(d => ({ t: d.data().createdAt, s: `${d.data().name} said: ${d.data().text.slice(0, 80)}` })),
+      ...media.slice(0, 15).map(d => ({ t: d.data().createdAt, s: `${d.data().name} uploaded a ${d.data().type}` }))]
+      .sort((a, b) => ts(b.t) - ts(a.t)).slice(0, 20);
+    $("feed").innerHTML = ""; feed.forEach(f => { const x = document.createElement("div"); x.textContent = fmtTime(f.t) + " — " + f.s; $("feed").append(x); });
+    if (!feed.length) $("feed").textContent = "No activity yet.";
+  }
+  async function setStatus(d, status) {
+    try { await d.ref.update({ status }); note("Updated.", "good"); await load(); } catch (e) { note(e.message, "err"); }
+  }
+  async function wipe(uid) {
+    try {
+      for (const col of ["messages", "media"]) {
+        const s = await db.collection(col).where("uid", "==", uid).get();
+        for (let i = 0; i < s.docs.length; i += 400) { const b = db.batch(); s.docs.slice(i, i + 400).forEach(x => b.delete(x.ref)); await b.commit(); }
+      }
+      note("Content deleted.", "good"); await load();
+    } catch (e) { note(e.message, "err"); }
+  }
+  load().catch(e => note("Could not load data: " + e.message, "err"));
+  setInterval(() => load().catch(() => {}), 60000);
+});
+</script></body></html>

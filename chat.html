@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ETHub - Group Chat</title><link rel="stylesheet" href="style.css"></head><body>
+<div id="nav"></div>
+<div class="wrap">
+  <div class="card">
+    <h2>💬 Group Chat</h2>
+    <div id="chatbox"></div>
+    <form class="send" id="form" autocomplete="off">
+      <input id="text" placeholder="Type a message…" maxlength="500" required>
+      <button type="submit">Send</button>
+    </form>
+    <div class="msg-note err" id="note"></div>
+  </div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script><script src="app.js"></script>
+<script>
+requireAccess({ page: "chat" }).then(({ user, profile }) => {
+  const box = $("chatbox");
+  db.collection("messages").orderBy("createdAt", "desc").limit(200).onSnapshot(snap => {
+    const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 80;
+    box.innerHTML = "";
+    snap.docs.reverse().forEach(d => {
+      const m = d.data({ serverTimestamps: "estimate" });
+      const el = document.createElement("div"); el.className = "m" + (m.uid === user.uid ? " me" : "");
+      const meta = document.createElement("div"); meta.className = "meta";
+      const b = document.createElement("b"); b.textContent = m.name;
+      meta.append(b, " · " + fmtTime(m.createdAt));
+      if (profile.role === "admin" || m.uid === user.uid) {
+        const x = document.createElement("button"); x.className = "x"; x.textContent = "delete";
+        x.onclick = () => confirm("Delete this message?") && d.ref.delete();
+        meta.append(x);
+      }
+      const t = document.createElement("div"); t.className = "t"; t.textContent = m.text;
+      el.append(meta, t); box.append(el);
+    });
+    if (stick) box.scrollTop = box.scrollHeight;
+  }, err => $("note").textContent = "Cannot load chat: " + err.message);
+  $("form").onsubmit = async e => {
+    e.preventDefault();
+    const text = $("text").value.trim(); if (!text) return;
+    $("text").value = "";
+    try {
+      await db.collection("messages").add({ uid: user.uid, name: profile.name, text, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+      box.scrollTop = box.scrollHeight; $("note").textContent = "";
+    } catch (err) { $("note").textContent = "Could not send: " + err.message; }
+  };
+});
+</script></body></html>
