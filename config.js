@@ -12,9 +12,9 @@ const CONFIG = {
 
   // emailjs.com > Account (public key), Email Services (service ID), Email Templates (template ID)
   emailjs: {
-    publicKey: "",
-    serviceId: "",
-    templateId: ""
+    publicKey: "service_9mgnyug",
+    serviceId: "service_9mgnyug",
+    templateId: "template_j4h1bwj"
   },
 
   // cloudinary.com > Dashboard (cloud name); Settings > Upload > unsigned upload preset
