@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eTransD</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --accent:#38bdf8; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+  header { padding:64px 20px 40px; text-align:center; background:linear-gradient(160deg,#1e3a5f,#0f172a); }
+  header h1 { margin:0 0 8px; font-size:2.6rem; letter-spacing:.5px; }
+  header p { margin:0; color:var(--muted); font-size:1.1rem; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+  section { background:var(--card); border-radius:14px; padding:24px; margin-bottom:24px; }
+  h2 { margin-top:0; color:var(--accent); }
+  #messages { max-height:380px; overflow-y:auto; display:flex; flex-direction:column; gap:12px; margin-bottom:16px; padding-right:4px; }
+  .msg { background:#0f172a; border-radius:10px; padding:10px 14px; }
+  .msg .meta { font-size:.8rem; color:var(--muted); margin-bottom:2px; }
+  .msg .meta b { color:var(--accent); }
+  .msg .body { white-space:pre-wrap; word-wrap:break-word; }
+  .empty { color:var(--muted); text-align:center; padding:16px; }
+  form { display:flex; flex-direction:column; gap:10px; }
+  input, textarea { width:100%; padding:10px 12px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:var(--text); font:inherit; }
+  input:focus, textarea:focus { outline:2px solid var(--accent); border-color:transparent; }
+  button { align-self:flex-end; padding:10px 22px; border:0; border-radius:8px; background:var(--accent); color:#0f172a; font-weight:600; font-size:1rem; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .note { font-size:.85rem; color:var(--muted); margin-top:8px; }
+  .hp { position:absolute; left:-9999px; }
+  footer { text-align:center; color:var(--muted); padding:24px; font-size:.85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>eTransD</h1>
+  <p>Welcome! Leave a message below.</p>
+</header>
+
+<main>
+  <section>
+    <h2>About</h2>
+    <p>Welcome to the eTransD site. Edit this section in <code>index.html</code> to describe what this site is about.</p>
+  </section>
+
+  <section>
+    <h2>Message board</h2>
+    <div id="messages" aria-live="polite"><div class="empty">Loading messages…</div></div>
+    <form id="form" autocomplete="off">
+      <input id="name" name="name" placeholder="Your name" maxlength="40" required>
+      <textarea id="text" name="text" rows="3" placeholder="Write your message…" maxlength="500" required></textarea>
+      <input class="hp" id="website" name="website" tabindex="-1" aria-hidden="true" placeholder="Leave empty">
+      <button id="send" type="submit">Send</button>
+    </form>
+    <div class="note" id="status"></div>
+  </section>
+</main>
+
+<footer>&copy; <span id="year"></span> eTransD</footer>
+
+<script>
+/* ---------- CONFIGURATION ----------
+   Paste your Firebase Realtime Database URL here (see README.md), e.g.
+   "https://your-project-default-rtdb.firebaseio.com"
+   Leave empty to run in local preview mode (messages stay in this browser only). */
+const DB_URL = "";
+/* ------------------------------------ */
+
+const $ = id => document.getElementById(id);
+const box = $("messages"), statusEl = $("status");
+$("year").textContent = new Date().getFullYear();
+let lastSent = 0;
+
+function render(list) {
+  box.innerHTML = "";
+  if (!list.length) { box.innerHTML = '<div class="empty">No messages yet. Be the first!</div>'; return; }
+  list.sort((a, b) => a.t - b.t).forEach(m => {
+    const d = document.createElement("div"); d.className = "msg";
+    const meta = document.createElement("div"); meta.className = "meta";
+    const b = document.createElement("b"); b.textContent = m.name;
+    meta.append(b, " · " + new Date(m.t).toLocaleString());
+    const body = document.createElement("div"); body.className = "body"; body.textContent = m.text;
+    d.append(meta, body); box.append(d);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+async function load() {
+  try {
+    if (DB_URL) {
+      const r = await fetch(DB_URL + '/messages.json?orderBy="t"&limitToLast=100');
+      if (!r.ok) throw new Error(r.status);
+      const data = await r.json() || {};
+      render(Object.values(data));
+    } else {
+      render(JSON.parse(localStorage.getItem("etransd_msgs") || "[]"));
+      statusEl.textContent = "Preview mode: messages are stored only in your browser until a database is connected.";
+    }
+  } catch (e) { box.innerHTML = '<div class="empty">Could not load messages.</div>'; }
+}
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  if ($("website").value) return;                       // honeypot for bots
+  if (Date.now() - lastSent < 10000) { statusEl.textContent = "Please wait a few seconds between messages."; return; }
+  const msg = { name: $("name").value.trim().slice(0, 40), text: $("text").value.trim().slice(0, 500), t: Date.now() };
+  if (!msg.name || !msg.text) return;
+  $("send").disabled = true;
+  try {
+    if (DB_URL) {
+      const r = await fetch(DB_URL + "/messages.json", { method: "POST", body: JSON.stringify(msg) });
+      if (!r.ok) throw new Error(r.status);
+    } else {
+      const l = JSON.parse(localStorage.getItem("etransd_msgs") || "[]"); l.push(msg);
+      localStorage.setItem("etransd_msgs", JSON.stringify(l));
+    }
+    lastSent = Date.now(); $("text").value = ""; statusEl.textContent = "Message sent. Thank you!";
+    await load();
+  } catch (err) { statusEl.textContent = "Sorry, the message could not be sent."; }
+  $("send").disabled = false;
+});
+
+load();
+if (DB_URL) setInterval(load, 15000);                   // refresh so others' messages appear
+</script>
+</body>
+</html>
