@@ -6,7 +6,7 @@ const CONFIG = {
   firebase: {
     apiKey: "",
     authDomain: "",
-    projectId: "",
+    projectId: "ethandb",
     appId: ""
   },
 
